@@ -384,9 +384,11 @@ def verifikasi_taf_dengan_metar(kode_icao: str) -> str:
 # INISIALISASI AGEN DI STREAMLIT
 # ==========================================
 def dapatkan_client_dan_chat():
-  api_key = os.environ.get("GEMINI_API_KEY") or st.secrets.get("GEMINI_API_KEY")
+  api_key = os.environ.get("GEMINI_API_KEY") or st.secrets.get(
+      "GEMINI_API_KEY"
+  )
   if not api_key:
-    st.error("GEMINI_API_KEY belum diatur di environment variable terminal Anda.")
+    st.error("GEMINI_API_KEY belum diatur di environment variable atau Secrets.")
     st.stop()
 
   client = genai.Client(api_key=api_key)
@@ -621,3 +623,88 @@ with tab_dashboard:
           mime="text/csv",
           type="primary",
       )
+
+      st.divider()
+      st.subheader(
+          "📈 Grafik Verifikasi: TAF AI vs TAF Resmi vs METAR/SPECI (24 Jam)"
+      )
+
+      if pilih_bandara == "Semua":
+        st.info(
+            "Pilih satu bandara spesifik pada dropdown **Filter Bandara"
+            " (ICAO)** di atas untuk menampilkan grafik perbandingan."
+        )
+      else:
+        terakhir = df_tampil.sort_values(
+            by="waktu_simpan_utc", ascending=False
+        ).iloc[0]
+        taf_ai_str = terakhir["draf_taf_ai"]
+        taf_resmi_str = terakhir["taf_resmi_noaa"]
+
+        param_ai = ekstrak_parameter_utama(
+            re.split(r"\b(BECMG|TEMPO|PROB\d{2})\b", taf_ai_str)[0]
+        )
+        param_resmi = ekstrak_parameter_utama(
+            re.split(r"\b(BECMG|TEMPO|PROB\d{2})\b", taf_resmi_str)[0]
+        )
+
+        with st.spinner(
+            f"Memuat grafik METAR/SPECI 24 jam untuk {pilih_bandara}..."
+        ):
+          try:
+            res_m = requests.get(
+                f"https://aviationweather.gov/api/data/metar?ids={pilih_bandara}&hours=24&format=json",
+                timeout=10,
+            )
+            res_m.raise_for_status()
+            data_metar = res_m.json()
+          except requests.exceptions.RequestException as e:
+            data_metar = []
+            st.error(f"Gagal memuat METAR/SPECI: {e}")
+
+        if not data_metar:
+          st.warning(f"Belum ada data METAR/SPECI 24 jam untuk {pilih_bandara}.")
+        else:
+          baris_grafik = []
+          for m in data_metar:
+            raw = m.get("rawOb", "")
+            obs = ekstrak_parameter_utama(raw)
+            waktu_obs = m.get("reportTime", "")
+            baris_grafik.append({
+                "Waktu UTC": pd.to_datetime(waktu_obs, errors="coerce"),
+                "METAR_Kec_KT": obs["kec"],
+                "TAF_AI_Kec_KT": param_ai["kec"],
+                "TAF_Resmi_Kec_KT": param_resmi["kec"],
+                "METAR_Vis_m": obs["vis"],
+                "TAF_AI_Vis_m": param_ai["vis"],
+                "TAF_Resmi_Vis_m": param_resmi["vis"],
+                "METAR_Arah_deg": obs["arah"],
+                "TAF_AI_Arah_deg": param_ai["arah"],
+                "TAF_Resmi_Arah_deg": param_resmi["arah"],
+            })
+
+          df_grafik = (
+              pd.DataFrame(baris_grafik)
+              .dropna(subset=["Waktu UTC"])
+              .sort_values("Waktu UTC")
+              .set_index("Waktu UTC")
+          )
+
+          c1, c2 = st.columns(2)
+          with c1:
+            st.markdown("**Perbandingan Kecepatan Angin (KT)**")
+            st.line_chart(
+                df_grafik[["METAR_Kec_KT", "TAF_AI_Kec_KT", "TAF_Resmi_Kec_KT"]]
+            )
+          with c2:
+            st.markdown("**Perbandingan Jarak Pandang / Visibility (m)**")
+            st.line_chart(
+                df_grafik[["METAR_Vis_m", "TAF_AI_Vis_m", "TAF_Resmi_Vis_m"]]
+            )
+
+          st.markdown("**Perbandingan Arah Angin (°)**")
+          st.line_chart(
+              df_grafik[
+                  ["METAR_Arah_deg", "TAF_AI_Arah_deg", "TAF_Resmi_Arah_deg"]
+              ]
+          )
