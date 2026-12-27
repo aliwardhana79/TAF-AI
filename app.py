@@ -384,7 +384,7 @@ def verifikasi_taf_dengan_metar(kode_icao: str) -> str:
 # INISIALISASI AGEN DI STREAMLIT
 # ==========================================
 def dapatkan_client_dan_chat():
-  api_key = os.environ.get("GEMINI_API_KEY")
+  api_key = os.environ.get("GEMINI_API_KEY") or st.secrets.get("GEMINI_API_KEY")
   if not api_key:
     st.error("GEMINI_API_KEY belum diatur di environment variable terminal Anda.")
     st.stop()
