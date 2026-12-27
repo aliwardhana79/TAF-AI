@@ -638,6 +638,7 @@ with tab_dashboard:
         terakhir = df_tampil.sort_values(
             by="waktu_simpan_utc", ascending=False
         ).iloc[0]
+        st.caption(f"TAF AI terbaca: {param_ai} | TAF Resmi terbaca: {param_resmi}")
         taf_ai_str = terakhir["draf_taf_ai"]
         taf_resmi_str = terakhir["taf_resmi_noaa"]
 
