@@ -250,7 +250,7 @@ def konversi_wmo_ke_icao(kode_wmo: int) -> tuple[str, bool]:
 # ALAT BANTU (TOOLS) UNTUK AGEN AI
 # ==========================================
 def ambil_metar_taf_bmkg(kode_icao: str) -> tuple[str | None, str | None]:
-  """Mengambil METAR dan TAF terbaru dari web-aviation.bmkg.go.id."""
+  """Mengambil METAR dan TAF terbaru dari web-aviation.bmkg.go.id secara terpisah."""
   token = os.environ.get("BMKG_API_TOKEN")
   if not token:
     try:
@@ -263,7 +263,7 @@ def ambil_metar_taf_bmkg(kode_icao: str) -> tuple[str | None, str | None]:
 
   kode = kode_icao.upper().strip()
   sekarang = datetime.now(timezone.utc)
-  awal = sekarang - timedelta(hours=12)
+  awal = sekarang - timedelta(hours=24)
   params = {
       "from": awal.strftime("%Y-%m-%d %H:%M:%S"),
       "to": sekarang.strftime("%Y-%m-%d %H:%M:%S"),
@@ -277,29 +277,38 @@ def ambil_metar_taf_bmkg(kode_icao: str) -> tuple[str | None, str | None]:
   metar_raw = None
   taf_raw = None
 
+  # 1. Ambil METAR secara terpisah
   try:
     r_m = requests.get(
         f"https://web-aviation.bmkg.go.id/api/v1/metar/{kode}",
         params=params,
         headers=headers,
-        timeout=10,
+        timeout=15,
     )
     if r_m.status_code == 200:
-      data_m = r_m.json().get(kode, [])
-      if data_m:
-        metar_raw = data_m[0].get("data_text")
+      payload_m = r_m.json()
+      if isinstance(payload_m, dict):
+        data_m = payload_m.get(kode, [])
+        if data_m:
+          metar_raw = data_m[0].get("data_text")
+  except (requests.exceptions.RequestException, ValueError):
+    pass
 
+  # 2. Ambil TAF secara terpisah (tetap jalan walau METAR kosong / [])
+  try:
     r_t = requests.get(
         f"https://web-aviation.bmkg.go.id/api/v1/taf/{kode}",
         params=params,
         headers=headers,
-        timeout=10,
+        timeout=15,
     )
     if r_t.status_code == 200:
-      data_t = r_t.json().get(kode, [])
-      if data_t:
-        taf_raw = data_t[0].get("data_text")
-  except requests.exceptions.RequestException:
+      payload_t = r_t.json()
+      if isinstance(payload_t, dict):
+        data_t = payload_t.get(kode, [])
+        if data_t:
+          taf_raw = data_t[0].get("data_text")
+  except (requests.exceptions.RequestException, ValueError):
     pass
 
   return metar_raw, taf_raw
