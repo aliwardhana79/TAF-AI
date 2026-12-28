@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import json
 import os
 import re
@@ -202,38 +202,103 @@ def konversi_wmo_ke_icao(kode_wmo: int) -> tuple[str, bool]:
 # ==========================================
 # ALAT BANTU (TOOLS) UNTUK AGEN AI
 # ==========================================
-def ambil_metar_taf(kode_icao: str) -> str:
-  """Mengambil sandi METAR/TAF resmi dari NOAA beserta koordinat (lat, lon) bandara."""
+def ambil_metar_taf_bmkg(kode_icao: str) -> tuple[str | None, str | None]:
+  """Mengambil METAR dan TAF terbaru dari web-aviation.bmkg.go.id."""
+  token = os.environ.get("BMKG_API_TOKEN")
+  if not token:
+    try:
+      token = st.secrets.get("BMKG_API_TOKEN")
+    except Exception:
+      token = None
+
+  if not token:
+    return None, None
+
   kode = kode_icao.upper().strip()
+  sekarang = datetime.now(timezone.utc)
+  awal = sekarang - timedelta(hours=12)
+  params = {
+      "from": awal.strftime("%Y-%m-%d %H:%M:%S"),
+      "to": sekarang.strftime("%Y-%m-%d %H:%M:%S"),
+      "format": "json",
+  }
+  headers = {
+      "accept": "application/json",
+      "Authorization": f"Bearer {token}",
+  }
+
+  metar_raw = None
+  taf_raw = None
+
+  try:
+    r_m = requests.get(
+        f"https://web-aviation.bmkg.go.id/api/v1/metar/{kode}",
+        params=params,
+        headers=headers,
+        timeout=10,
+    )
+    if r_m.status_code == 200:
+      data_m = r_m.json().get(kode, [])
+      if data_m:
+        metar_raw = data_m[0].get("data_text")
+
+    r_t = requests.get(
+        f"https://web-aviation.bmkg.go.id/api/v1/taf/{kode}",
+        params=params,
+        headers=headers,
+        timeout=10,
+    )
+    if r_t.status_code == 200:
+      data_t = r_t.json().get(kode, [])
+      if data_t:
+        taf_raw = data_t[0].get("data_text")
+  except requests.exceptions.RequestException:
+    pass
+
+  return metar_raw, taf_raw
+
+
+def ambil_metar_taf(kode_icao: str) -> str:
+  """Mengambil METAR/TAF utama dari BMKG (jika token tersedia) dengan fallback dan koordinat dari NOAA."""
+  kode = kode_icao.upper().strip()
+  metar_bmkg, taf_bmkg = ambil_metar_taf_bmkg(kode)
+
   url_metar = f"https://aviationweather.gov/api/data/metar?ids={kode}&format=json"
   url_taf = f"https://aviationweather.gov/api/data/taf?ids={kode}"
 
+  lat, lon, nama = None, None, kode
+  metar_noaa, taf_noaa = "Tidak ada data METAR.", "Tidak ada data TAF resmi."
+
   try:
     res_metar = requests.get(url_metar, timeout=10)
-    res_taf = requests.get(url_taf, timeout=10)
     res_metar.raise_for_status()
-    res_taf.raise_for_status()
-
     data_json = res_metar.json()
     if data_json:
       info = data_json[0]
-      metar_raw = info.get("rawOb", "Tidak ada data METAR.")
+      metar_noaa = info.get("rawOb", metar_noaa)
       lat = info.get("lat")
       lon = info.get("lon")
       nama = info.get("name", kode)
-    else:
-      metar_raw, lat, lon, nama = "Tidak ada data METAR.", None, None, kode
 
-    taf_raw = res_taf.text.strip() or "Tidak ada data TAF resmi."
-
-    return (
-        f"Bandara: {nama} ({kode})\n"
-        f"Koordinat: lat={lat}, lon={lon}\n"
-        f"METAR Resmi: {metar_raw}\n"
-        f"TAF Resmi NOAA:\n{taf_raw}"
-    )
+    if not taf_bmkg:
+      res_taf = requests.get(url_taf, timeout=10)
+      res_taf.raise_for_status()
+      taf_noaa = res_taf.text.strip() or taf_noaa
   except requests.exceptions.RequestException as e:
-    return f"Gagal mengambil data NOAA untuk {kode}: {e}"
+    if not metar_bmkg and not taf_bmkg:
+      return f"Gagal mengambil data BMKG/NOAA untuk {kode}: {e}"
+
+  metar_final = metar_bmkg if metar_bmkg else metar_noaa
+  taf_final = taf_bmkg if taf_bmkg else taf_noaa
+  sumber_metar = "BMKG" if metar_bmkg else "NOAA"
+  sumber_taf = "BMKG" if taf_bmkg else "NOAA"
+
+  return (
+      f"Bandara: {nama} ({kode})\n"
+      f"Koordinat: lat={lat}, lon={lon}\n"
+      f"METAR Resmi ({sumber_metar}): {metar_final}\n"
+      f"TAF Resmi ({sumber_taf}):\n{taf_final}"
+  )
 
 
 def ambil_prediksi_open_meteo(lat: float, lon: float) -> str:
@@ -439,8 +504,8 @@ def dapatkan_client_dan_chat():
 # ==========================================
 st.title("✈️ Asisten Cuaca Bandara (Generator & Verifikator TAF)")
 st.caption(
-    "Data Real-Time NOAA vs 3 Model Numerik Open-Meteo (ECMWF 9km, GFS, ICON"
-    " 13km)"
+    "Data Real-Time BMKG/NOAA vs 3 Model Numerik Open-Meteo (ECMWF 9km, GFS,"
+    " ICON 13km)"
 )
 
 # Sidebar
@@ -489,7 +554,7 @@ with tab_chat:
     )
     st.session_state.messages.append({"role": "user", "content": prompt_aksi})
     with st.spinner(
-        f"Menarik data NOAA & 3 model Open-Meteo untuk {kode_icao}..."
+        f"Menarik data BMKG/NOAA & 3 model Open-Meteo untuk {kode_icao}..."
     ):
       try:
         respon = kirim_pesan_aman(st.session_state.chat_session, prompt_aksi)
