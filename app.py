@@ -250,7 +250,7 @@ def konversi_wmo_ke_icao(kode_wmo: int) -> tuple[str, bool]:
 # ALAT BANTU (TOOLS) UNTUK AGEN AI
 # ==========================================
 def ambil_metar_taf_bmkg(kode_icao: str) -> tuple[str | None, str | None]:
-  """Mengambil METAR dan TAF terbaru dari web-aviation.bmkg.go.id secara terpisah."""
+  """Mengambil METAR dan TAF terbaru dari web-aviation.bmkg.go.id secara terpisah dengan diagnostik."""
   token = os.environ.get("BMKG_API_TOKEN")
   if not token:
     try:
@@ -259,6 +259,7 @@ def ambil_metar_taf_bmkg(kode_icao: str) -> tuple[str | None, str | None]:
       token = None
 
   if not token:
+    st.warning("BMKG_API_TOKEN tidak ditemukan di environment variable / Streamlit Secrets.")
     return None, None
 
   kode = kode_icao.upper().strip()
@@ -291,8 +292,12 @@ def ambil_metar_taf_bmkg(kode_icao: str) -> tuple[str | None, str | None]:
         data_m = payload_m.get(kode, [])
         if data_m:
           metar_raw = data_m[0].get("data_text")
-  except (requests.exceptions.RequestException, ValueError):
-    pass
+      else:
+        st.warning(f"BMKG METAR {kode} kosong: {payload_m}")
+    else:
+      st.warning(f"BMKG METAR {kode} gagal: HTTP {r_m.status_code}")
+  except (requests.exceptions.RequestException, ValueError) as e:
+    st.warning(f"Koneksi BMKG METAR gagal: {e}")
 
   # 2. Ambil TAF secara terpisah (tetap jalan walau METAR kosong / [])
   try:
@@ -308,8 +313,12 @@ def ambil_metar_taf_bmkg(kode_icao: str) -> tuple[str | None, str | None]:
         data_t = payload_t.get(kode, [])
         if data_t:
           taf_raw = data_t[0].get("data_text")
-  except (requests.exceptions.RequestException, ValueError):
-    pass
+      else:
+        st.warning(f"BMKG TAF {kode} kosong: {payload_t}")
+    else:
+      st.warning(f"BMKG TAF {kode} gagal: HTTP {r_t.status_code}")
+  except (requests.exceptions.RequestException, ValueError) as e:
+    st.warning(f"Koneksi BMKG TAF gagal: {e}")
 
   return metar_raw, taf_raw
 
