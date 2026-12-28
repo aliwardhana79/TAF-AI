@@ -22,30 +22,77 @@ st.set_page_config(
 )
 
 FILE_RIWAYAT = "riwayat_taf.json"
+FILE_BANDARA = "bandara_bmkg.json"
 
-DAFTAR_BANDARA_UTAMA = {
-    "WIII": "Soekarno-Hatta (Jakarta)",
-    "WIHH": "Halim Perdanakusuma (Jakarta)",
-    "WARR": "Juanda (Surabaya)",
-    "WADD": "I Gusti Ngurah Rai (Bali)",
-    "WAAA": "Sultan Hasanuddin (Makassar)",
-    "WIMM": "Kualanamu (Medan)",
-    "WITT": "Sultan Iskandar Muda (Banda Aceh)",
-    "WIBB": "Sultan Syarif Kasim II (Pekanbaru)",
-    "WIEE": "Minangkabau (Padang)",
-    "WIPP": "Sultan Mahmud Badaruddin II (Palembang)",
-    "WAHI": "Yogyakarta International (YIA)",
-    "WAHS": "Jenderal Ahmad Yani (Semarang)",
-    "WIOO": "Supadio (Pontianak)",
-    "WALL": "Sepinggan (Balikpapan)",
-    "WAOO": "Syamsudin Noor (Banjarmasin)",
-    "WADL": "Zainuddin Abdul Madjid (Lombok)",
-    "WATT": "El Tari (Kupang)",
-    "WAMM": "Sam Ratulangi (Manado)",
-    "WAPP": "Pattimura (Ambon)",
-    "WABB": "Frans Kaisiepo (Biak)",
-    "WAJJ": "Sentani (Jayapura)",
-}
+
+def muat_data_bandara() -> tuple[dict, dict]:
+  """Memuat daftar bandara dan koordinat dari bandara_bmkg.json (dengan fallback bawaan)."""
+  fallback_daftar = {
+      "WIII": "Soekarno-Hatta (Jakarta)",
+      "WIHH": "Halim Perdanakusuma (Jakarta)",
+      "WARR": "Juanda (Surabaya)",
+      "WADD": "I Gusti Ngurah Rai (Bali)",
+      "WAAA": "Sultan Hasanuddin (Makassar)",
+      "WIMM": "Kualanamu (Medan)",
+      "WITT": "Sultan Iskandar Muda (Banda Aceh)",
+      "WIBB": "Sultan Syarif Kasim II (Pekanbaru)",
+      "WIEE": "Minangkabau (Padang)",
+      "WIPP": "Sultan Mahmud Badaruddin II (Palembang)",
+      "WAHI": "Yogyakarta International (YIA)",
+      "WAHS": "Jenderal Ahmad Yani (Semarang)",
+      "WIOO": "Supadio (Pontianak)",
+      "WALL": "Sepinggan (Balikpapan)",
+      "WAOO": "Syamsudin Noor (Banjarmasin)",
+      "WADL": "Zainuddin Abdul Madjid (Lombok)",
+      "WATT": "El Tari (Kupang)",
+      "WAMM": "Sam Ratulangi (Manado)",
+      "WAPP": "Pattimura (Ambon)",
+      "WABB": "Frans Kaisiepo (Biak)",
+      "WAJJ": "Sentani (Jayapura)",
+  }
+  fallback_koordinat = {
+      "WIII": (-6.1256, 106.6559),
+      "WIHH": (-6.2666, 106.8910),
+      "WARR": (-7.3798, 112.7869),
+      "WADD": (-8.7482, 115.1672),
+      "WAAA": (-5.0616, 119.5540),
+      "WIMM": (3.6422, 98.8853),
+      "WITT": (5.5235, 95.4204),
+      "WIBB": (0.4608, 101.4445),
+      "WIEE": (-0.7869, 100.2805),
+      "WIPP": (-2.8983, 104.6999),
+      "WAHI": (-7.9056, 110.0544),
+      "WAHS": (-6.9714, 110.3741),
+      "WIOO": (-0.1507, 109.4039),
+      "WALL": (-1.2683, 116.8945),
+      "WAOO": (-3.4424, 114.7626),
+      "WADL": (-8.7573, 116.2767),
+      "WATT": (-10.1716, 123.6712),
+      "WAMM": (1.5493, 124.9259),
+      "WAPP": (-3.7103, 128.0891),
+      "WABB": (-1.1900, 136.1080),
+      "WAJJ": (-2.5769, 140.5164),
+  }
+
+  if os.path.exists(FILE_BANDARA):
+    try:
+      with open(FILE_BANDARA, "r", encoding="utf-8") as f:
+        data = json.load(f)
+      daftar = {k: v["nama"] for k, v in data.items() if "nama" in v}
+      koordinat = {
+          k: (v["lat"], v["lon"])
+          for k, v in data.items()
+          if "lat" in v and "lon" in v
+      }
+      if daftar:
+        return daftar, koordinat
+    except (json.JSONDecodeError, OSError, KeyError, TypeError):
+      pass
+
+  return fallback_daftar, fallback_koordinat
+
+
+DAFTAR_BANDARA_UTAMA, KOORDINAT_BANDARA_LOKAL = muat_data_bandara()
 
 
 def kirim_pesan_aman(chat_session, prompt: str, maks_coba: int = 3):
@@ -259,7 +306,7 @@ def ambil_metar_taf_bmkg(kode_icao: str) -> tuple[str | None, str | None]:
 
 
 def ambil_metar_taf(kode_icao: str) -> str:
-  """Mengambil METAR/TAF utama dari BMKG (jika token tersedia) dengan fallback dan koordinat dari NOAA."""
+  """Mengambil METAR/TAF utama dari BMKG (jika token tersedia) dengan fallback dan koordinat dari NOAA/lokal."""
   kode = kode_icao.upper().strip()
   metar_bmkg, taf_bmkg = ambil_metar_taf_bmkg(kode)
 
@@ -285,8 +332,13 @@ def ambil_metar_taf(kode_icao: str) -> str:
       res_taf.raise_for_status()
       taf_noaa = res_taf.text.strip() or taf_noaa
   except requests.exceptions.RequestException as e:
-    if not metar_bmkg and not taf_bmkg:
+    if not metar_bmkg and not taf_bmkg and kode not in KOORDINAT_BANDARA_LOKAL:
       return f"Gagal mengambil data BMKG/NOAA untuk {kode}: {e}"
+
+  # Gunakan koordinat lokal dari bandara_bmkg.json jika tidak tersedia dari NOAA
+  if (lat is None or lon is None) and kode in KOORDINAT_BANDARA_LOKAL:
+    lat, lon = KOORDINAT_BANDARA_LOKAL[kode]
+    nama = DAFTAR_BANDARA_UTAMA.get(kode, kode)
 
   metar_final = metar_bmkg if metar_bmkg else metar_noaa
   taf_final = taf_bmkg if taf_bmkg else taf_noaa
@@ -512,7 +564,7 @@ st.caption(
 with st.sidebar:
   st.header("Panel Kontrol")
   kode_icao = st.selectbox(
-      "Pilih Bandara Utama",
+      "Pilih Bandara",
       options=list(DAFTAR_BANDARA_UTAMA.keys()),
       format_func=lambda k: f"{k} — {DAFTAR_BANDARA_UTAMA[k]}",
   )
